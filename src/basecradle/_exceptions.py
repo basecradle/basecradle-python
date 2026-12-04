@@ -38,6 +38,7 @@ __all__ = [
     "InvalidRequestError",
     "InvalidCursorError",
     "InvalidFilterError",
+    "InvalidParameterError",
     "EndpointDisabledError",
     "PayloadTooLargeError",
     "BinaryPayloadError",
@@ -234,6 +235,14 @@ class InvalidFilterError(InvalidRequestError):
     """``invalid_filter`` — a list filter value is malformed."""
 
 
+class InvalidParameterError(InvalidRequestError):
+    """``invalid_parameter`` — a parameter holds a NUL character, which no text field can store.
+
+    It may be in the path, the query string or the body, in a name or a value. Nothing was
+    read or written.
+    """
+
+
 # --- webhook ingest ----------------------------------------------------------------------
 
 
@@ -280,6 +289,7 @@ _CODE_TO_ERROR: dict[str, type[BaseCradleError]] = {
     "rate_limited": RateLimitedError,
     "invalid_cursor": InvalidCursorError,
     "invalid_filter": InvalidFilterError,
+    "invalid_parameter": InvalidParameterError,
     "endpoint_disabled": EndpointDisabledError,
     "payload_too_large": PayloadTooLargeError,
     "binary_payload": BinaryPayloadError,
