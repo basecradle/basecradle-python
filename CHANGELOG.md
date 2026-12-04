@@ -9,6 +9,16 @@ and a raised Python floor.
 
 ## [Unreleased]
 
+### Added
+
+- **`InvalidParameterError`, for the platform's new `invalid_parameter` code** (`400`)
+  (#423). The platform answers it when a parameter (in the path, the query string or the
+  body, a name or a value) holds a NUL character, which no text field can store; nothing was
+  read or written. It is an `InvalidRequestError`, like `InvalidCursorError` and
+  `InvalidFilterError`, so code that already catches that class keeps catching it. The
+  platform's Error Codes table lists it, so the live drift-guard, which holds that table to
+  the SDK's typed exceptions, failed until it was mapped.
+
 ## [0.21.1] - 2026-11-27
 
 A patch release: documentation only. No code changed.
