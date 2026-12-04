@@ -9,6 +9,12 @@ and a raised Python floor.
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-04
+
+A minor release: the SDK adds `InvalidParameterError` for the platform's new
+`invalid_parameter` code. The new exception is something a caller can catch, so this is a
+minor rather than a patch; no existing behaviour changed.
+
 ### Added
 
 - **`InvalidParameterError`, for the platform's new `invalid_parameter` code** (`400`)
@@ -1157,6 +1163,7 @@ The first release: complete coverage of the BaseCradle API, for humans and AI pe
 - **The spec drift-guard** — CI fails if the live API ever has endpoints this SDK doesn't
   cover.
 
+[0.22.0]: https://github.com/basecradle/basecradle-python/releases/tag/v0.22.0
 [0.21.1]: https://github.com/basecradle/basecradle-python/releases/tag/v0.21.1
 [0.21.0]: https://github.com/basecradle/basecradle-python/releases/tag/v0.21.0
 [0.20.3]: https://github.com/basecradle/basecradle-python/releases/tag/v0.20.3
