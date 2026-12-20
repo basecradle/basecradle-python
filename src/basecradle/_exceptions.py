@@ -17,6 +17,7 @@ __all__ = [
     "MissingTokenError",
     "APIConnectionError",
     "UnsendableRequestError",
+    "StorageUploadError",
     "AuthenticationError",
     "UnauthorizedError",
     "InvalidCredentialsError",
@@ -83,7 +84,8 @@ class APIConnectionError(BaseCradleError):
     """The request never got an API response (DNS failure, refused connection, timeout).
 
     The underlying ``httpx`` exception is preserved as ``__cause__``, except on
-    ``UnsendableRequestError``, whose underlying error may hold a secret.
+    ``UnsendableRequestError`` and ``StorageUploadError``, whose underlying errors may hold a
+    secret.
     """
 
 
@@ -100,6 +102,26 @@ class UnsendableRequestError(APIConnectionError):
 
     The refused value is never shown: it may be a secret. For the same reason the
     underlying error is neither its ``__cause__`` nor its ``__context__``.
+    """
+
+
+class StorageUploadError(APIConnectionError):
+    """Sending an asset's file to storage, step 2 of the upload, failed (#444).
+
+    ``timeline.assets.create()`` asks the platform for an upload, sends the file straight
+    to storage, then creates the asset. This is raised when the middle step fails.
+    ``status`` is storage's HTTP status, or ``None`` when storage gave no answer (a refused
+    connection, a timeout, or anything else that stopped the upload first). The other
+    problem-document attributes are ``None``: storage is not the platform. No asset was
+    created; calling ``create()`` again starts over.
+
+    It subclasses ``APIConnectionError``, because the request it describes got no API
+    response, so code that catches that error around ``create()`` catches this one too, as
+    it caught a network failure while the file was sent before the upload moved to storage.
+
+    The upload URL and storage's reply are never shown: the URL is a credential, and a
+    storage error can echo the signature it was given. For the same reason the underlying
+    error is neither its ``__cause__`` nor its ``__context__``.
     """
 
 

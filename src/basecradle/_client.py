@@ -37,6 +37,14 @@ from basecradle._notes import AsyncNotesResource, NotesResource
 from basecradle._resources import refuse_serialization
 from basecradle._sessions import AsyncSessionsResource, Session, SessionsResource
 from basecradle._timelines import AsyncTimelinesResource, TimelinesResource
+from basecradle._uploads import (
+    DirectUpload,
+    Stopped,
+    UploadSource,
+    aput_to_storage,
+    put_to_storage,
+    raise_unless_stored,
+)
 from basecradle._users import AsyncUsersResource, UsersResource
 from basecradle._version import __version__
 from basecradle._webhooks import (
@@ -311,7 +319,7 @@ class _ClientCore:
         """Seek any uploaded file objects back to the start so a retry re-reads the whole body.
 
         A first attempt that failed mid-send leaves the file at an arbitrary offset; without
-        this a retried multipart upload would send a truncated (or empty) body.
+        this a retried multipart request would send a truncated (or empty) body.
         """
         if not files:
             return
@@ -552,7 +560,8 @@ class BaseCradle(_ClientCore):
         endpoints added before the SDK wraps them (the API is additive-only). Raises a
         typed exception for every non-2xx response; returns ``None`` for ``204 No Content``.
 
-        ``data`` and ``files`` make the request multipart (used for asset uploads).
+        ``data`` and ``files`` make the request multipart, for an endpoint that takes a form.
+        (``timeline.assets.create()`` does not: an asset's file goes straight to storage.)
         ``headers`` attaches per-request headers on top of the client's defaults (used to
         carry an ``Idempotency-Key`` on keyed creates).
 
@@ -602,6 +611,26 @@ class BaseCradle(_ClientCore):
             # Refused: raised out here, so the refusal (which may hold a secret) is not
             # even this error's ``__context__``.
             raise self._unsendable_request_error(self.base_url)
+
+    def _upload_to_storage(self, upload: DirectUpload, source: UploadSource) -> None:
+        """Step 2 of an asset upload, under ``_send``'s retry policy (see ``_uploads``).
+
+        A ``PUT`` of the same bytes to the same URL is safe to repeat, so, like a ``GET``, it
+        is re-sent after a connection error or timeout whenever ``max_retries`` is set, the
+        file read again from its start. An answer from storage, even a refusal, is never
+        re-sent: it reached us.
+        """
+        attempt = 0
+        while True:
+            outcome = put_to_storage(
+                upload, source, timeout=self._timeout, retryable=self._RETRYABLE_ERRORS
+            )
+            if isinstance(outcome, Stopped) and outcome.retryable and attempt < self._max_retries:
+                time.sleep(self._retry_backoff(attempt))
+                attempt += 1
+                continue
+            raise_unless_stored(outcome)
+            return
 
     def close(self) -> None:
         """Close the underlying HTTP connection pool."""
@@ -800,6 +829,20 @@ class AsyncBaseCradle(_ClientCore):
             # Refused: raised out here, so the refusal (which may hold a secret) is not
             # even this error's ``__context__``.
             raise self._unsendable_request_error(self.base_url)
+
+    async def _upload_to_storage(self, upload: DirectUpload, source: UploadSource) -> None:
+        """``BaseCradle._upload_to_storage()``, awaited: the same retry policy."""
+        attempt = 0
+        while True:
+            outcome = await aput_to_storage(
+                upload, source, timeout=self._timeout, retryable=self._RETRYABLE_ERRORS
+            )
+            if isinstance(outcome, Stopped) and outcome.retryable and attempt < self._max_retries:
+                await asyncio.sleep(self._retry_backoff(attempt))
+                attempt += 1
+                continue
+            raise_unless_stored(outcome)
+            return
 
     async def aclose(self) -> None:
         """Close the underlying HTTP connection pool."""

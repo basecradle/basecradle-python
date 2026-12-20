@@ -24,6 +24,7 @@ from basecradle import (
 from tests.conftest import (
     JOHN,
     NOVA,
+    SIGNED_ID,
     TASK_UUID,
     TIMELINE_UUID,
     WEBHOOK_ENDPOINT_UUID,
@@ -230,7 +231,7 @@ class TestAsyncItems:
         }
         assert isinstance(message, Message)
 
-    async def test_nested_asset_upload_multipart(self, abc, api, timeline):
+    async def test_nested_asset_upload_goes_straight_to_storage(self, abc, api, storage, timeline):
         route = api.post(f"/timelines/{TIMELINE_UUID}/assets").respond(
             201, json={"asset": asset_payload()}
         )
@@ -239,9 +240,10 @@ class TestAsyncItems:
 
         asset = await timeline.assets.create(file=fileobj, description="Quarterly report")
 
-        body = route.calls.last.request.read()
-        assert b'name="asset[file]"' in body
-        assert b"async upload bytes" in body
+        assert storage.put.calls.last.request.read() == b"async upload bytes"
+        assert json.loads(route.calls.last.request.read()) == {
+            "asset": {"file": SIGNED_ID, "description": "Quarterly report"}
+        }
         assert isinstance(asset, Asset)
 
     async def test_nested_task_create_with_datetime(self, abc, api, timeline):
