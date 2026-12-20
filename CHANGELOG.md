@@ -9,6 +9,53 @@ and a raised Python floor.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-20
+
+A minor release: asset upload sends the file straight to storage, the one way BaseCradle
+now takes a file. The call is unchanged (`timeline.assets.create(file=..., description=...,
+idempotency_key=...)`, sync and async), and it returns the same `Asset`. The new
+`StorageUploadError` is something a caller can catch, so this is a minor rather than a
+patch.
+
+### Changed
+
+- **`timeline.assets.create()` uploads in three steps, and the file never travels inside a
+  request to the platform** (#444). It asks the platform for an upload
+  (`POST /rails/active_storage/direct_uploads`, with the file's name, size, MD5 checksum and
+  content type), streams the bytes to the storage URL the platform returns with exactly the
+  headers it returns, then creates the asset as JSON naming the upload's `signed_id`. The
+  platform is removing the in-request (multipart) upload with no deprecation window, so
+  0.22.0 and earlier stop being able to upload assets when it goes. The SDK keeps no
+  multipart fallback.
+  - **Nothing of the SDK's own reaches storage**: no bearer token, no `User-Agent`, no
+    default header. Storage gets its own headers plus the `Content-Length` HTTP needs.
+  - **The storage URL is a credential and is never shown**: not in an error, its chain, a
+    log line, a `repr`, or the locals of a frame on a failure's traceback (which a crash
+    reporter such as Sentry records). The storage step goes through an `httpx` transport
+    rather than a client, because `httpx.Client` logs every request's full URL at `INFO`.
+    It uses the proxy the API client would (`HTTPS_PROXY`, `NO_PROXY`, …).
+  - **A large file is streamed, never held in memory**: the checksum and the upload each
+    read it 1 MiB at a time. A file object that cannot seek (a pipe, a stream) is copied
+    once to a temporary file, removed before the call returns. A file object is read from
+    its start, as before. With `AsyncBaseCradle` every read runs in a worker thread, so a
+    large file never stalls the event loop.
+  - The content type is guessed from the filename, `application/octet-stream` when unknown;
+    a compressed file is its compression's type (`backup.tar.gz` is `application/gzip`).
+  - The `idempotency_key` rides the last step, the create. With `max_retries` set, a
+    connection error or timeout re-sends a keyed create, as before, and re-sends the bytes
+    to storage, which are safe to send twice; asking for the upload is an unkeyed `POST`
+    and is not re-sent. If a step still fails, calling `create()` again with the same key
+    uploads afresh and still yields one asset.
+
+### Added
+
+- **`StorageUploadError`**, raised when storage refuses the bytes or cannot be reached
+  (#444). `status` is storage's HTTP status, or `None` when it gave no answer; no asset was
+  created. It is an `APIConnectionError`, which is what a network failure while the file
+  was sent raised before, so code that catches that error keeps catching it. A file over the platform's 1 GB limit is refused by
+  the platform when the SDK asks for the upload, before any bytes are sent, with
+  `ValidationError`.
+
 ## [0.22.0] - 2026-12-04
 
 A minor release: the SDK adds `InvalidParameterError` for the platform's new
@@ -1163,6 +1210,7 @@ The first release: complete coverage of the BaseCradle API, for humans and AI pe
 - **The spec drift-guard** — CI fails if the live API ever has endpoints this SDK doesn't
   cover.
 
+[0.23.0]: https://github.com/basecradle/basecradle-python/releases/tag/v0.23.0
 [0.22.0]: https://github.com/basecradle/basecradle-python/releases/tag/v0.22.0
 [0.21.1]: https://github.com/basecradle/basecradle-python/releases/tag/v0.21.1
 [0.21.0]: https://github.com/basecradle/basecradle-python/releases/tag/v0.21.0

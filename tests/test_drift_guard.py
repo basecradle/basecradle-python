@@ -56,6 +56,9 @@ COVERAGE: dict[tuple[str, str], str] = {
     ("GET", "/assets"): "bc.assets (iteration) / .filter()",
     ("GET", "/assets/{id}"): "bc.assets.get()",
     ("POST", "/timelines/{timeline_id}/assets"): "timeline.assets.create()",
+    # Step 1 of every asset upload (#444). Not in the spec as of 0.23.0; listed so the day
+    # the platform documents it, the guard already knows what covers it.
+    ("POST", "/rails/active_storage/direct_uploads"): "timeline.assets.create() (step 1)",
     # Tasks
     ("GET", "/tasks"): "bc.tasks (iteration) / .filter()",
     ("GET", "/tasks/{id}"): "bc.tasks.get()",

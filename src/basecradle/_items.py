@@ -14,7 +14,7 @@ models), the filter logic, the payload builders, and the response handlers are w
 
 from __future__ import annotations
 
-import os
+import asyncio
 from datetime import datetime
 from pathlib import Path
 from typing import IO, Any, Generic, Self, TypeGuard, TypeVar, cast
@@ -23,6 +23,7 @@ from basecradle._header_value import _header_value_defect
 from basecradle._models import ApiObject
 from basecradle._pagination import AsyncListIterator, ListIterator, apaginate, paginate
 from basecradle._resources import Resource
+from basecradle._uploads import DIRECT_UPLOADS_PATH, DirectUpload, UploadSource, asset_payload
 from basecradle._users import User
 
 __all__ = [
@@ -401,14 +402,11 @@ def _task_from(response: dict[str, Any], client: Any) -> Task:
     return Task(response["task"], client=client)
 
 
-def _asset_upload(
-    timeline_uuid: str, file: str | Path | IO[bytes], description: str | None
-) -> tuple[str, dict[str, Any], dict[str, Any], IO[bytes], bool]:
-    """The multipart upload, prepared: (path, files, data, fileobj, we_opened_it)."""
-    filename, fileobj, opened = _open_upload(file)
-    files = {"asset[file]": (filename, fileobj)}
-    data = {"asset[description]": description} if description is not None else {}
-    return f"/timelines/{timeline_uuid}/assets", files, data, fileobj, opened
+def _asset_request(
+    timeline_uuid: str, signed_id: str, description: str | None
+) -> tuple[str, str, dict[str, Any]]:
+    """Step 3 of the upload: create the asset, naming the file storage already holds."""
+    return "POST", f"/timelines/{timeline_uuid}/assets", asset_payload(signed_id, description)
 
 
 def _asset_from(response: dict[str, Any], client: Any) -> Asset:
@@ -451,7 +449,7 @@ class AsyncTimelineMessages(_NestedCreatorCore):
 
 
 class TimelineAssets(_NestedCreatorCore):
-    """One timeline's assets: upload here, or iterate (newest first)."""
+    """One timeline's assets: upload here (straight to storage), or iterate (newest first)."""
 
     def create(
         self,
@@ -460,19 +458,42 @@ class TimelineAssets(_NestedCreatorCore):
         description: str | None = None,
         idempotency_key: str | None = None,
     ) -> Asset:
-        """Upload a file to this timeline (multipart). ``file`` is a path or a binary file object.
+        """Upload a file to this timeline. ``file`` is a path or a binary file object.
+
+        The file goes straight to storage and never travels inside a request to the platform.
+        Three steps, all taken here: ask the platform for an upload, stream the bytes to the
+        storage URL it returns, then create the asset. The bearer token never goes to storage,
+        and the storage URL, which is a credential, is never shown in an error or a ``repr``.
+
+        A file object is read from its start; one that cannot seek (a pipe, a stream) is first
+        copied to a temporary file, removed before this returns. A file is read in chunks and
+        never held in memory whole. Its content type is guessed from its name
+        (``application/octet-stream`` when unknown). The platform's limit is 1 GB: it refuses
+        a larger file when asked for the upload, before any bytes are sent, and that raises
+        ``ValidationError``. If storage refuses the bytes or cannot be reached,
+        ``StorageUploadError`` (an ``APIConnectionError``) is raised, naming storage's status,
+        and no asset is created.
 
         Pass ``idempotency_key`` (a UUID is ideal) to make the upload safe to retry: a replay
-        of the same key returns the original asset, never a duplicate. See the client's
-        ``max_retries`` for opt-in automatic retry of keyed creates.
+        of the same key returns the original asset, never a duplicate. The key rides the
+        last step, the create. With the client's ``max_retries`` set, a connection error or
+        timeout re-sends the bytes to storage (the same bytes to the same URL are safe to
+        send twice) and re-sends a keyed create; asking for the upload is an unkeyed
+        ``POST``, so it is not re-sent. If any step still fails, call ``create()`` again with
+        the same key: it uploads the file afresh and still yields one asset.
         """
         headers = _idempotency_headers(idempotency_key)  # a bad key raises before the open
-        path, files, data, fileobj, opened = _asset_upload(self._timeline_uuid, file, description)
+        source = UploadSource(file)
         try:
-            response = self._client.request("POST", path, files=files, data=data, headers=headers)
+            source.prepare()
+            upload = DirectUpload(
+                self._client.request("POST", DIRECT_UPLOADS_PATH, json=source.blob_payload())
+            )
+            self._client._upload_to_storage(upload, source)
         finally:
-            if opened:
-                fileobj.close()
+            source.close()
+        method, path, payload = _asset_request(self._timeline_uuid, upload.signed_id, description)
+        response = self._client.request(method, path, json=payload, headers=headers)
         return _asset_from(response, self._client)
 
     def __iter__(self) -> ListIterator[Asset]:
@@ -489,16 +510,22 @@ class AsyncTimelineAssets(_NestedCreatorCore):
         description: str | None = None,
         idempotency_key: str | None = None,
     ) -> Asset:
-        """Upload a file to this timeline (multipart). See ``TimelineAssets.create``."""
+        """Upload a file to this timeline, awaited. See ``TimelineAssets.create``.
+
+        The same three steps: ask for an upload, stream the bytes to storage, create the asset.
+        """
         headers = _idempotency_headers(idempotency_key)  # a bad key raises before the open
-        path, files, data, fileobj, opened = _asset_upload(self._timeline_uuid, file, description)
+        source = UploadSource(file)
         try:
-            response = await self._client.request(
-                "POST", path, files=files, data=data, headers=headers
+            await asyncio.to_thread(source.prepare)  # reads the whole file: off the loop
+            upload = DirectUpload(
+                await self._client.request("POST", DIRECT_UPLOADS_PATH, json=source.blob_payload())
             )
+            await self._client._upload_to_storage(upload, source)
         finally:
-            if opened:
-                fileobj.close()
+            source.close()
+        method, path, payload = _asset_request(self._timeline_uuid, upload.signed_id, description)
+        response = await self._client.request(method, path, json=payload, headers=headers)
         return _asset_from(response, self._client)
 
     def __aiter__(self) -> AsyncListIterator[Asset]:
@@ -570,13 +597,3 @@ def _uuid_of(value: Any) -> str:
     if "uuid" in value._data:
         return cast(str, value._data["uuid"])
     return cast(str, value._data["content"]["uuid"])
-
-
-def _open_upload(file: str | Path | IO[bytes]) -> tuple[str, IO[bytes], bool]:
-    """Resolve an upload argument into (filename, binary file object, whether we opened it)."""
-    if isinstance(file, (str, Path)):
-        path = Path(file)
-        return path.name, path.open("rb"), True
-    name = getattr(file, "name", None)
-    filename = os.path.basename(name) if isinstance(name, str) else "file"
-    return filename, file, False

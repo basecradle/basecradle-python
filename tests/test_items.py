@@ -394,9 +394,7 @@ class TestCreateIdempotencyKey:
 
         assert route.calls.last.request.headers["Idempotency-Key"] == "key-1"
 
-    def test_asset_create_sends_key(self, bc, api, timeline):
-        import io
-
+    def test_asset_create_sends_key(self, bc, api, storage, timeline):
         route = api.post(f"/timelines/{TIMELINE_UUID}/assets").respond(
             201, json={"asset": asset_payload()}
         )
@@ -426,66 +424,7 @@ class TestCreateIdempotencyKey:
         assert "Idempotency-Key" not in route.calls.last.request.headers
 
 
-class TestCreateAsset:
-    def test_upload_from_path_sends_multipart(self, bc, api, timeline, tmp_path):
-        report = tmp_path / "report.pdf"
-        report.write_bytes(b"%PDF-1.7 fabricated test bytes")
-        route = api.post(f"/timelines/{TIMELINE_UUID}/assets").respond(
-            201, json={"asset": asset_payload()}
-        )
-
-        asset = timeline.assets.create(file=str(report), description="Quarterly report")
-
-        request = route.calls.last.request
-        assert request.headers["Content-Type"].startswith("multipart/form-data")
-        body = request.read()
-        assert b'name="asset[file]"' in body
-        assert b'filename="report.pdf"' in body
-        assert b"%PDF-1.7 fabricated test bytes" in body
-        assert b'name="asset[description]"' in body
-        assert b"Quarterly report" in body
-        assert isinstance(asset, Asset)
-        assert asset.content.file.url
-
-    def test_upload_from_file_object(self, bc, api, timeline):
-        route = api.post(f"/timelines/{TIMELINE_UUID}/assets").respond(
-            201, json={"asset": asset_payload()}
-        )
-        fileobj = io.BytesIO(b"in-memory bytes")
-        fileobj.name = "notes.txt"
-
-        timeline.assets.create(file=fileobj, description="Notes")
-
-        body = route.calls.last.request.read()
-        assert b'filename="notes.txt"' in body
-        assert b"in-memory bytes" in body
-
-    def test_upload_without_description(self, bc, api, timeline):
-        route = api.post(f"/timelines/{TIMELINE_UUID}/assets").respond(
-            201, json={"asset": asset_payload()}
-        )
-
-        timeline.assets.create(file=io.BytesIO(b"bytes"))
-
-        body = route.calls.last.request.read()
-        assert b'name="asset[file]"' in body
-        assert b'name="asset[description]"' not in body
-
-    def test_upload_to_locked_timeline_raises(self, bc, api, timeline):
-        api.post(f"/timelines/{TIMELINE_UUID}/assets").respond(
-            403, json=problem("timeline_locked", 403)
-        )
-
-        with pytest.raises(TimelineLockedError):
-            timeline.assets.create(file=io.BytesIO(b"bytes"))
-
-    def test_missing_file_raises_validation_error(self, bc, api, timeline):
-        api.post(f"/timelines/{TIMELINE_UUID}/assets").respond(
-            422, json=problem("validation_failed", 422, errors={"file": ["can't be blank"]})
-        )
-
-        with pytest.raises(ValidationError):
-            timeline.assets.create(file=io.BytesIO(b""))
+# Asset create — the three-step direct upload — is pinned in tests/test_uploads.py.
 
 
 class TestCreateTask:

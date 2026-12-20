@@ -4,6 +4,9 @@ The fictional cast (per CLAUDE.md): John Doe (handle ``john``, human) and Nova D
 (handle ``nova``, AI). Tokens are correctly-shaped fakes; UUIDs are well-formed UUIDv7.
 """
 
+import json
+
+import httpx
 import pytest
 import respx
 
@@ -82,6 +85,72 @@ ASSET_FILE = {
         "abc123def456abc123def456abc123def456abc1/report.pdf"
     ),
 }
+
+
+# The direct upload (#444): step 1's answer and the storage URL step 2 sends the bytes to.
+# The URL is a credential, so its signature is a distinctive value a test can look for in
+# every message, log line and repr it must never reach.
+DIRECT_UPLOADS_PATH = "/rails/active_storage/direct_uploads"
+SIGNED_ID = (
+    "eyJfcmFpbHMiOnsiZGF0YSI6MSwicHVyIjoiYmxvYl9pZCJ9fQ==--abc123def456abc123def456abc123def456abc1"
+)
+STORAGE_SIGNATURE = "5f1e0c9a7d3b2e8f4a6c1d0b9e7f3a2c5d8e1f4a7b0c3d6e9f2a5b8c1d4e7f0a"
+STORAGE_URL = (
+    "https://storage.example.com/uploads/019e7750-66ee-7a11-9c3e-5b2f0d8e4a17"
+    f"?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature={STORAGE_SIGNATURE}"
+)
+_PROXY_VARIABLES = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY")
+
+
+def clear_environment_proxies(monkeypatch):
+    """Unset every proxy variable, either case, so the storage step goes direct."""
+    for name in _PROXY_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+
+
+def sign_upload(request):
+    """Step 1, as the platform answers it: a signed id, the URL, and the headers to send.
+
+    The headers echo what the request declared, as the platform's are derived from it, and
+    the answer carries fields the SDK must tolerate and ignore.
+    """
+    blob = json.loads(request.content)["blob"]
+    return httpx.Response(
+        200,
+        json={
+            "id": 42,
+            "key": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+            "filename": blob["filename"],
+            "content_type": blob["content_type"],
+            "byte_size": blob["byte_size"],
+            "checksum": blob["checksum"],
+            "signed_id": SIGNED_ID,
+            "direct_upload": {
+                "url": STORAGE_URL,
+                "headers": {
+                    "Content-Type": blob["content_type"],
+                    "Content-MD5": blob["checksum"],
+                    "Content-Disposition": f'inline; filename="{blob["filename"]}"',
+                },
+            },
+        },
+    )
+
+
+@pytest.fixture
+def storage(api, monkeypatch):
+    """Steps 1 and 2 mocked (``.sign`` and ``.put``); each test mocks step 3 itself.
+
+    The environment's proxies are cleared, so the storage step goes direct in every test.
+    """
+    clear_environment_proxies(monkeypatch)
+
+    class Storage:
+        sign = api.post(DIRECT_UPLOADS_PATH).mock(side_effect=sign_upload)
+        put = api.put(STORAGE_URL).respond(200)
+
+    return Storage
 
 
 def _item_payload(type_, content, *, user=None, timeline_uuid=TIMELINE_UUID):

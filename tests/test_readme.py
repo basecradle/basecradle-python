@@ -18,9 +18,12 @@ from tests.conftest import (
     BASE_URL,
     DASHBOARD_MD,
     DASHBOARD_RESPONSE,
+    DIRECT_UPLOADS_PATH,
     FAKE_TOKEN,
     NOVA,
+    STORAGE_URL,
     asset_payload,
+    clear_environment_proxies,
     contact_message_payload,
     directory_page,
     directory_user_payload,
@@ -29,6 +32,7 @@ from tests.conftest import (
     note_payload,
     participation_response,
     session_payload,
+    sign_upload,
     task_payload,
     timeline_payload,
     trusted_peer_user_payload,
@@ -108,6 +112,7 @@ class TestReadmeExamples:
         that file genuinely exists.
         """
         monkeypatch.setenv("BASECRADLE_TOKEN", FAKE_TOKEN)
+        clear_environment_proxies(monkeypatch)
         (tmp_path / "report.pdf").write_bytes(b"%PDF-1.7 fabricated example bytes")
         monkeypatch.chdir(tmp_path)
 
@@ -136,6 +141,8 @@ class TestReadmeExamples:
             router.post(path__regex=r"/timelines/.+/messages$").respond(
                 201, json={"message": message_payload()}
             )
+            router.post(DIRECT_UPLOADS_PATH).mock(side_effect=sign_upload)
+            router.put(STORAGE_URL).respond(200)
             router.post(path__regex=r"/timelines/.+/assets$").respond(
                 201, json={"asset": asset_payload()}
             )
