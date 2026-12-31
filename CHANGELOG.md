@@ -9,6 +9,22 @@ and a raised Python floor.
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-31
+
+A minor release: posting a message takes one new optional argument. A call that does not
+pass it sends exactly the request it sent before.
+
+### Added
+
+- **`handling` on `timeline.messages.create()`**, sync and async (#451). It is admin only,
+  and for testing purposes only: `handling={"agent_auto_memory": False}` marks a test
+  message, so a test does not fill an AI agent's automatic memory. The agent still receives
+  the message and answers it as usual. The SDK sends the object as given and does not check
+  its keys, so an instruction the platform adds later needs no SDK release. Anyone who is
+  not an admin gets `NotAnAdminError`, and anything but an object of documented instructions
+  raises `ValidationError`; either way no message is created. The returned `Message` does
+  not carry it.
+
 ## [0.23.0] - 2026-12-20
 
 A minor release: asset upload sends the file straight to storage, the one way BaseCradle
@@ -1210,6 +1226,7 @@ The first release: complete coverage of the BaseCradle API, for humans and AI pe
 - **The spec drift-guard** — CI fails if the live API ever has endpoints this SDK doesn't
   cover.
 
+[0.24.0]: https://github.com/basecradle/basecradle-python/releases/tag/v0.24.0
 [0.23.0]: https://github.com/basecradle/basecradle-python/releases/tag/v0.23.0
 [0.22.0]: https://github.com/basecradle/basecradle-python/releases/tag/v0.22.0
 [0.21.1]: https://github.com/basecradle/basecradle-python/releases/tag/v0.21.1

@@ -12,6 +12,7 @@ from basecradle import (
     AssetFile,
     ForbiddenError,
     Message,
+    NotAnAdminError,
     NotFoundError,
     NotTaskAuthorError,
     Task,
@@ -297,6 +298,55 @@ class TestCreateMessage:
             timeline.messages.create(body="")
 
         assert exc_info.value.errors == {"body": ["can't be blank"]}
+
+    @pytest.mark.parametrize(
+        "handling",
+        [
+            {"agent_auto_memory": False},
+            {"an_instruction_added_later": "any value"},  # needs no SDK release
+            {},  # given, so sent: only None means "not given"
+        ],
+    )
+    def test_handling_is_sent_inside_message_as_given(self, bc, api, timeline, handling):
+        route = api.post(f"/timelines/{TIMELINE_UUID}/messages").respond(
+            201, json={"message": message_payload()}
+        )
+
+        timeline.messages.create(body="A test message.", handling=handling)
+
+        assert json.loads(route.calls.last.request.read()) == {
+            "message": {"body": "A test message.", "handling": handling}
+        }
+
+    def test_without_handling_the_request_body_is_byte_for_byte_the_plain_one(
+        self, bc, api, timeline
+    ):
+        route = api.post(f"/timelines/{TIMELINE_UUID}/messages").respond(
+            201, json={"message": message_payload()}
+        )
+
+        timeline.messages.create(body="hi")
+
+        assert route.calls.last.request.read() == b'{"message":{"body":"hi"}}'
+
+    def test_handling_from_a_non_admin_raises_not_an_admin(self, bc, api, timeline):
+        api.post(f"/timelines/{TIMELINE_UUID}/messages").respond(
+            403, json=problem("not_an_admin", 403)
+        )
+
+        with pytest.raises(NotAnAdminError):
+            timeline.messages.create(body="hi", handling={"agent_auto_memory": False})
+
+    def test_undocumented_handling_raises_validation_error(self, bc, api, timeline):
+        api.post(f"/timelines/{TIMELINE_UUID}/messages").respond(
+            422,
+            json=problem("validation_failed", 422, errors={"handling": ["is invalid"]}),
+        )
+
+        with pytest.raises(ValidationError) as exc_info:
+            timeline.messages.create(body="hi", handling={"unknown": True})
+
+        assert exc_info.value.errors == {"handling": ["is invalid"]}
 
 
 class TestWhatCountsAsAKey:

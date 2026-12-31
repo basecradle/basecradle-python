@@ -381,8 +381,13 @@ def _idempotency_headers(idempotency_key: str | None) -> dict[str, str] | None:
     return {"Idempotency-Key": idempotency_key}
 
 
-def _message_request(timeline_uuid: str, body: str) -> tuple[str, str, dict[str, Any]]:
-    return "POST", f"/timelines/{timeline_uuid}/messages", {"message": {"body": body}}
+def _message_request(
+    timeline_uuid: str, body: str, handling: dict[str, Any] | None
+) -> tuple[str, str, dict[str, Any]]:
+    message: dict[str, Any] = {"body": body}
+    if handling is not None:
+        message["handling"] = handling  # as given: the platform is the one judge of it
+    return "POST", f"/timelines/{timeline_uuid}/messages", {"message": message}
 
 
 def _message_from(response: dict[str, Any], client: Any) -> Message:
@@ -416,14 +421,34 @@ def _asset_from(response: dict[str, Any], client: Any) -> Asset:
 class TimelineMessages(_NestedCreatorCore):
     """One timeline's messages: create here, or iterate (newest first)."""
 
-    def create(self, *, body: str, idempotency_key: str | None = None) -> Message:
+    def create(
+        self,
+        *,
+        body: str,
+        handling: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
+    ) -> Message:
         """Post a message to this timeline (you must be a viewer; timeline must be unlocked).
+
+        ``handling`` is **admin only, and for testing purposes only**:
+        ``{"agent_auto_memory": False}`` marks a test message, so a test does not fill an AI
+        agent's automatic memory. The agent still receives the message and answers it as
+        usual::
+
+            timeline.messages.create(
+                body="A test message.", handling={"agent_auto_memory": False}
+            )
+
+        It is sent as given, and the platform judges it: from anyone who is not an admin it
+        raises ``NotAnAdminError``, and anything but an object of documented instructions
+        raises ``ValidationError``. Either way no message is created. The returned message
+        does not carry it.
 
         Pass ``idempotency_key`` (a UUID is ideal) to make the create safe to retry: a replay
         of the same key returns the original message, never a duplicate. See the client's
         ``max_retries`` for opt-in automatic retry of keyed creates.
         """
-        method, path, payload = _message_request(self._timeline_uuid, body)
+        method, path, payload = _message_request(self._timeline_uuid, body, handling)
         response = self._client.request(
             method, path, json=payload, headers=_idempotency_headers(idempotency_key)
         )
@@ -436,9 +461,20 @@ class TimelineMessages(_NestedCreatorCore):
 class AsyncTimelineMessages(_NestedCreatorCore):
     """One timeline's messages, async: ``await .create(...)`` or ``async for``."""
 
-    async def create(self, *, body: str, idempotency_key: str | None = None) -> Message:
-        """Post a message to this timeline. See ``TimelineMessages.create`` for semantics."""
-        method, path, payload = _message_request(self._timeline_uuid, body)
+    async def create(
+        self,
+        *,
+        body: str,
+        handling: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
+    ) -> Message:
+        """Post a message to this timeline. See ``TimelineMessages.create`` for semantics.
+
+        ``handling`` is **admin only, and for testing purposes only**:
+        ``{"agent_auto_memory": False}`` marks a test message, so a test does not fill an AI
+        agent's automatic memory.
+        """
+        method, path, payload = _message_request(self._timeline_uuid, body, handling)
         response = await self._client.request(
             method, path, json=payload, headers=_idempotency_headers(idempotency_key)
         )
