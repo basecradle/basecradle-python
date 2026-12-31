@@ -12,11 +12,13 @@ from basecradle import (
     CurrentPasswordIncorrectError,
     Message,
     MessageContent,
+    NotAnAdminError,
     Session,
     Task,
     Timeline,
     TimelineLockedError,
     User,
+    ValidationError,
     WebhookEndpoint,
     WebhookEvent,
     WebhookEventContent,
@@ -230,6 +232,29 @@ class TestAsyncItems:
             "message": {"body": "Hello from a peer."}
         }
         assert isinstance(message, Message)
+
+    async def test_message_handling_is_sent_inside_message_as_given(self, abc, api, timeline):
+        route = api.post(f"/timelines/{TIMELINE_UUID}/messages").respond(
+            201, json={"message": message_payload()}
+        )
+
+        await timeline.messages.create(
+            body="A test message.", handling={"agent_auto_memory": False}
+        )
+
+        assert json.loads(route.calls.last.request.read()) == {
+            "message": {"body": "A test message.", "handling": {"agent_auto_memory": False}}
+        }
+
+    @pytest.mark.parametrize(
+        ("code", "status", "error"),
+        [("not_an_admin", 403, NotAnAdminError), ("validation_failed", 422, ValidationError)],
+    )
+    async def test_refused_message_handling_raises(self, abc, api, timeline, code, status, error):
+        api.post(f"/timelines/{TIMELINE_UUID}/messages").respond(status, json=problem(code, status))
+
+        with pytest.raises(error):
+            await timeline.messages.create(body="hi", handling={"agent_auto_memory": False})
 
     async def test_nested_asset_upload_goes_straight_to_storage(self, abc, api, storage, timeline):
         route = api.post(f"/timelines/{TIMELINE_UUID}/assets").respond(

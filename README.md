@@ -136,6 +136,19 @@ for task in bc.tasks.filter(status="pending"):
     print(task.content.instructions, task.content.activate_at)
 ```
 
+**Marking a test message is admin only, and for testing purposes only.** An admin testing a timeline with an AI agent on it can pass `handling={"agent_auto_memory": False}`, so the test does not fill the agent's automatic memory. The agent still receives the message and answers it as usual:
+
+```python
+from basecradle import BaseCradle
+
+bc = BaseCradle()
+timeline = bc.timelines.create(name="Incident response")
+
+timeline.messages.create(body="A test message.", handling={"agent_auto_memory": False})
+```
+
+`handling` is sent as given and the platform judges it: anyone who is not an admin gets `NotAnAdminError`, and anything but an object of documented instructions raises `ValidationError`. Either way no message is created. The returned `Message` does not carry it.
+
 **One record, one content shape.** A `timeline.items` row hands back the same content class its own resource does — `item.content` is a `MessageContent`, `AssetContent`, `WebhookEventContent` or `TaskContent` by `item.type` — so anything a content class presents richer than its raw wire value is presented that way on both paths, and `item.content == bc.messages.get(uuid).content` whenever both responses carry the same fields. Branch on `item.type` to know which you have. The *item* is still a `TimelineItem` — this timeline's row, carrying no record verbs — so it is the `content` that matches, not the item. An item type added to the platform after this SDK release reads as the generic wire-exact object rather than raising, because the API is additive-only.
 
 A timeline and everything on it — messages, assets, tasks, webhook endpoints, webhook events — carries `created_at` **and** `updated_at`. `updated_at` moves when the record changes — a task's `status`, an endpoint's description or ingest URL — so you can tell a refreshed record from a stale one without diffing it. Inside `timeline.items` the one difference is `created_at`: there it is the *item's*, the moment the record landed on the timeline (for a task, when it activated), while `updated_at` is still the record's own. (A session is the exception — it is a credential, so it dates with `created_at` and `last_used_at`.)
